@@ -67,6 +67,24 @@ Claude Code 内のツール完全名は `mcp__detchi__<tool_name>` の形式に�
 | `DETCHI_NUM_CTX` | `16384` | コンテキスト長 |
 | `DETCHI_TIMEOUT_MS` | `120000` | 1リクエストのタイムアウト(ms) |
 | `DETCHI_LOG_DIR` | `./logs` | JSONL監査ログの出力先 |
+| `DETCHI_BACKEND` | `ollama` | `openai` にすると OpenAI 互換 API(`/chat/completions`・`/models`)を使う |
+| `DETCHI_BASE_URL` | `http://127.0.0.1:8080/v1` | `openai` のときのベースURL(`/v1` まで) |
+| `DETCHI_API_KEY_FILE` | なし | `openai` のときの API キーを読むファイル(`DETCHI_API_KEY` より優先) |
+| `DETCHI_API_KEY` | なし | `openai` のときの API キー(設定ファイルに平文で書かないなら `_FILE` を使う) |
+
+`openai` のときは `DETCHI_MODEL` の既定が `qwen3.8-flash-next-sync-m`、`DETCHI_TIMEOUT_MS` の既定が `600000` になります。
+
+## Sync-Strata を使う登録
+
+同じ `dist/index.js` を、環境変数を変えて 2 つ目のサーバー `detchi_qwen` として登録します。
+
+```powershell
+# Claude Code
+claude mcp add-json -s user detchi_qwen '{"type":"stdio","command":"node","args":["<絶対パス>\\DETCHI\\dist\\index.js"],"env":{"DETCHI_BACKEND":"openai","DETCHI_BASE_URL":"http://<ホスト>:<ポート>/v1","DETCHI_API_KEY_FILE":"<鍵ファイル>","DETCHI_NUM_CTX":"32768"}}'
+```
+
+Codex は `~/.codex/config.toml` の `[mcp_servers.detchi_qwen]` に同じ環境変数を書きます(`tool_timeout_sec = 600`)。
+Sync-M は思考してから答えるので、1 回のレビューに数十秒〜数分かかります。同時に処理するのは 1 件だけです。
 
 ## ログ
 

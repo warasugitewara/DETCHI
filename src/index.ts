@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { chat, checkHealth } from "./ollama.js";
+import { chat, checkHealth, type ChatResult } from "./ollama.js";
+import { chatOpenAI, checkHealthOpenAI } from "./openai.js";
 import { truncateToBudget } from "./budget.js";
 import { logInvocation } from "./logger.js";
 import {
@@ -18,13 +20,60 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..");
 
+// DETCHI_BACKEND=openai のときは OpenAI 互換 API(Sync-Strata 等)を使う。未指定なら従来どおり Ollama。
+const backend = process.env.DETCHI_BACKEND === "openai" ? "openai" : "ollama";
+
+/** API キーは DETCHI_API_KEY_FILE(優先)か DETCHI_API_KEY から読む。設定ファイルに平文で書かないため。 */
+function loadApiKey(): string {
+  const file = process.env.DETCHI_API_KEY_FILE;
+  if (file) {
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch (err) {
+      console.error(`[detchi] DETCHI_API_KEY_FILE を読めません: ${(err as Error).message}`);
+      return "";
+    }
+  }
+  return process.env.DETCHI_API_KEY?.trim() ?? "";
+}
+
 const config = {
-  baseUrl: process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434",
-  model: process.env.DETCHI_MODEL ?? "qwen3.5:9b-q4_K_M",
+  backend,
+  baseUrl:
+    backend === "openai"
+      ? (process.env.DETCHI_BASE_URL ?? "http://127.0.0.1:8080/v1")
+      : (process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434"),
+  apiKey: backend === "openai" ? loadApiKey() : "",
+  model:
+    process.env.DETCHI_MODEL ??
+    (backend === "openai" ? "qwen3.8-flash-next-sync-m" : "qwen3.5:9b-q4_K_M"),
   numCtx: Number(process.env.DETCHI_NUM_CTX ?? "16384"),
-  timeoutMs: Number(process.env.DETCHI_TIMEOUT_MS ?? "120000"),
+  timeoutMs: Number(process.env.DETCHI_TIMEOUT_MS ?? (backend === "openai" ? "600000" : "120000")),
   logDir: process.env.DETCHI_LOG_DIR ?? path.join(repoRoot, "logs"),
 };
+
+function callBackend(systemPrompt: string, userContent: string, temperature: number): Promise<ChatResult> {
+  if (config.backend === "openai") {
+    return chatOpenAI({
+      model: config.model,
+      systemPrompt,
+      userContent,
+      temperature,
+      timeoutMs: config.timeoutMs,
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey,
+    });
+  }
+  return chat({
+    model: config.model,
+    systemPrompt,
+    userContent,
+    temperature,
+    numCtx: config.numCtx,
+    timeoutMs: config.timeoutMs,
+    baseUrl: config.baseUrl,
+  });
+}
 
 const FALLBACK_MESSAGE =
   "ローカルLLMが応答しません。このタスクは委任せず自身で処理してください。";
@@ -51,15 +100,7 @@ async function runDelegatedTask(params: DelegateParams): Promise<ToolResponse> {
   const { text, truncated } = truncateToBudget(userContent, config.numCtx);
 
   try {
-    const result = await chat({
-      model: config.model,
-      systemPrompt,
-      userContent: text,
-      temperature,
-      numCtx: config.numCtx,
-      timeoutMs: config.timeoutMs,
-      baseUrl: config.baseUrl,
-    });
+    const result = await callBackend(systemPrompt, text, temperature);
 
     const metaLine =
       `--- [DETCHI] model=${config.model} tok/s=${result.tokPerSec.toFixed(1)} ` +
@@ -245,6 +286,17 @@ server.registerTool(
     inputSchema: {},
   },
   async () => {
+    if (config.backend === "openai") {
+      const h = await checkHealthOpenAI(config.baseUrl, config.apiKey, config.model);
+      const lines = [
+        `backend: openai (${config.baseUrl})`,
+        `model: ${config.model}`,
+        `model_available: ${h.modelAvailable}`,
+        `models: ${h.models.join(", ") || "(none)"}`,
+      ];
+      if (h.error) lines.push(`error: ${h.error}`);
+      return { content: [{ type: "text", text: lines.join("\n") }] };
+    }
     const health = await checkHealth(config.baseUrl, config.model);
     const lines = [
       `model: ${config.model}`,
