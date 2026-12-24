@@ -82,8 +82,8 @@ async function doChat(opts: OpenAIChatOptions): Promise<ChatResult> {
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new OpenAIError("HTTP_ERROR", `HTTP ${res.status}: ${body.slice(0, 200)}`);
+      // 本文は入れない(README の「入出力本文は記録しない」に合わせる。エラー文はログに残るため)
+      throw new OpenAIError("HTTP_ERROR", `HTTP ${res.status}`);
     }
     if (!res.body) {
       throw new OpenAIError("BAD_RESPONSE", "応答に本文がありません");
@@ -134,11 +134,11 @@ async function readStream(body: ReadableStream<Uint8Array>): Promise<StreamAccum
     try {
       chunk = JSON.parse(payload);
     } catch {
-      throw new OpenAIError("BAD_RESPONSE", `ストリームの JSON を読めませんでした: ${payload.slice(0, 120)}`);
+      throw new OpenAIError("BAD_RESPONSE", "ストリームの JSON を読めませんでした");
     }
     const error = get(chunk, "error");
     if (error !== undefined) {
-      throw new OpenAIError("HTTP_ERROR", `ストリーム中のエラー: ${JSON.stringify(error).slice(0, 200)}`);
+      throw new OpenAIError("HTTP_ERROR", "ストリーム中にエラーが返りました");
     }
     const piece = get(chunk, "choices", 0, "delta", "content");
     if (typeof piece === "string") acc.content += piece;
